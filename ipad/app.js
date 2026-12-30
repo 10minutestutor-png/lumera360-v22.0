@@ -1,7 +1,7 @@
 /* Lumera 360 student app. Views are plain template strings; Firebase paths and the
    window.Android bridge are shared with the mobile apps, so change those with care. */
 const VERSION = '22.0';
-const UI_VERSION = '22.1';
+const UI_VERSION = '22.2';
 const $ = s => document.querySelector(s), main = $('#main'), nav = $('#nav'), drawer = $('#drawer'), overlay = $('#overlay');
 const grades = ['9', '10', '11', '12'];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -143,8 +143,10 @@ async function requestSubject(k){
     const amount=settings.prices[k],label=SA.subjects[k];
     main.innerHTML=gatePage(`<div class="payment-heading"><button class="quiet" id="payBack">← Subjects</button><h2>${esc(label)} access</h2><p>One-time subject fee. Access is unlocked only after the administrator verifies your payment.</p></div>
       <section class="payment-summary"><span>Subject fee</span><strong>${esc(LP.money(amount))}</strong><p>Pay to <b>${esc(settings.payee)}</b></p><div class="pay-vpa"><code id="upiValue">${esc(settings.upiId)}</code><button type="button" id="copyUpi">Copy UPI ID</button></div>
-      <p>Open your UPI app or copy the UPI ID and pay the exact amount. Verify the displayed recipient before paying.</p><a class="pay-link" href="${esc(LP.upiLink(settings,k))}">Open UPI app</a>${settings.instructions?'<p class="pay-instructions">'+esc(settings.instructions)+'</p>':''}</section>
+      <div class="subject-qr"><canvas id="subjectQr" role="img" aria-label="UPI payment QR code"></canvas><p id="qrHint">Scan with a UPI app on another device. Check the amount and recipient before paying.</p></div><p>On the same device, open your UPI app or copy the UPI ID and pay the exact amount.</p><a class="pay-link" href="${esc(LP.upiLink(settings,k))}">Open UPI app</a>${settings.instructions?'<p class="pay-instructions">'+esc(settings.instructions)+'</p>':''}</section>
       <form id="payForm" class="payment-form"><label>UPI transaction reference / UTR<input id="payRef" autocomplete="off" spellcheck="false" maxlength="40" required placeholder="Enter your transaction reference"></label><p>Enter the reference from your successful payment receipt. Never enter your UPI PIN, OTP, or bank password.</p><label class="pay-check"><input type="checkbox" id="payConfirm" required> I have paid the amount shown to the recipient above.</label><button class="primary wide" type="submit" id="submitPayment">Submit payment request</button></form><p id="payMessage" role="status" class="msg"></p>`);
+    try{window.LumeraQR.draw($('#subjectQr'),LP.upiLink(settings,k));}
+    catch{$('#subjectQr').hidden=true;$('#qrHint').textContent='QR unavailable. Use the UPI app link or copy the UPI ID.';}
     $('#payBack').onclick=()=>subjectHub();
     $('#copyUpi').onclick=async()=>{try{await navigator.clipboard.writeText(settings.upiId);if(valid())$('#payMessage').textContent='UPI ID copied.'}catch{if(valid())$('#payMessage').textContent='Select and copy the UPI ID manually.'}};
     $('#payForm').onsubmit=async e=>{

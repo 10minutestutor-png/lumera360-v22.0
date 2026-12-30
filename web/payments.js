@@ -17,7 +17,7 @@
     return fallback;
   };
   const isPayment=d=>d?.status==='pending'&&validReference(d.reference)&&validPrice(d.amount)&&validUpi(d.upiId);
-  const upiLink=(s,k)=>s.enabled&&subjects.includes(k)?'upi://pay?'+new URLSearchParams({pa:s.upiId,pn:s.payee,am:String(s.prices[k]),cu:'INR',tn:'Lumera 360 '+k}).toString():'';
+  const upiLink=(s,k)=>s.enabled&&subjects.includes(k)?'upi://pay?'+new URLSearchParams({pa:s.upiId,pn:s.payee,am:String(s.prices[k]),cu:'INR',tn:'Lumera 360 '+k}).toString().replace(/\+/g,'%20'):'';
   const money=n=>'₹'+Number(n).toLocaleString('en-IN');
   root.LumeraPayment={subjects,defaults,settings,validPrice,validUpi,normalizeReference,validReference,isPayment,upiLink,money};
 })(typeof window!=='undefined'?window:globalThis);
