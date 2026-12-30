@@ -2,6 +2,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase
 import * as A from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import * as D from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 const app=initializeApp(window.FIREBASE_CONFIG),auth=A.getAuth(app),db=D.getFirestore(app),C=window.LumeraCatalog,SA=window.LumeraSubjectAccess;
+const LP=window.LumeraPayment;
 const SUBJECTS=SA.subjects, subjectData={chemistry:{chapters:window.CHAPTERS,questions:null},...window.LUMERA_SUBJECT_DATA};
 let selectedStudent=null,studentQuery='';
 const emptySeeds=chapters=>Object.fromEntries(Object.entries(chapters).map(([g,cs])=>[g,Object.fromEntries(cs.map((_,i)=>[i,[]]))]));
@@ -21,13 +22,13 @@ async function loadStarter(){
 
 const subjectName=()=>SUBJECTS[subject], path=(c)=>subject==="chemistry"?c:"subjects/"+subject+"/"+c;
 const $=s=>document.querySelector(s),main=$('#main'),side=$('#side'),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const sections=[['dashboard','Dashboard'],['post','Posts & announcements'],['banner','Home banners'],['video','Video classes'],['lesson','Chapter supplements'],['material','Study materials'],['bank','Question bank'],['test','Test series'],['students','Students'],['access','Access control']];
+const sections=[['dashboard','Dashboard'],['post','Posts & announcements'],['banner','Home banners'],['video','Video classes'],['lesson','Chapter supplements'],['material','Study materials'],['bank','Question bank'],['test','Test series'],['students','Students'],['payments','Payments'],['access','Access control']];
 let user=null,authorized=false,view='dashboard',seq=0,dirty=false,busy=false,all=[],publicMap=new Map(),bankDrafts=new Map(),bankPublic=new Map(),editing=null,bankGrade='9',bankChapter=0,questions=[];
 const doc=(c,id)=>D.doc(db,c,id),col=c=>D.collection(db,c),get=c=>D.getDocsFromServer(col(c));
 const theme=()=>{document.documentElement.dataset.theme=localStorage.adminTheme|| (matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')};theme();$('#theme').onclick=()=>{localStorage.adminTheme=document.documentElement.dataset.theme==='dark'?'light':'dark';theme()};
 function msg(t,error=false){const el=$('#status');if(el){el.textContent=t?.message||String(t);el.className='status'+(error?' error':'')}}
 function confirmLeave(){return !dirty||confirm('Discard unsaved changes?')}
-function nav(){side.innerHTML='<small>WORKSPACE</small>'+(!['students','access'].includes(view)?`<label class="subject-select">Publishing subject<select id="subjectSelect">${Object.entries(SUBJECTS).map(([k,v])=>`<option value="${k}" ${subject===k?'selected':''}>${v}</option>`).join('')}</select></label>`:'')+sections.map(([id,label])=>`<button class="${view===id?'active':''}" data-view="${id}">${esc(label)}</button>`).join('');side.hidden=!authorized;const select=$('#subjectSelect');if(select)select.onchange=async e=>{const next=e.target.value;if(busy||!confirmLeave()){e.target.value=subject;return}if(!Object.hasOwn(SUBJECTS,next))return;subject=next;chap=subjectData[next].chapters;seed=emptySeeds(chap);seedReady=false;bankChapter=0;await go(view,true)}}
+function nav(){side.innerHTML='<small>WORKSPACE</small>'+(!['students','payments','access'].includes(view)?`<label class="subject-select">Publishing subject<select id="subjectSelect">${Object.entries(SUBJECTS).map(([k,v])=>`<option value="${k}" ${subject===k?'selected':''}>${v}</option>`).join('')}</select></label>`:'')+sections.map(([id,label])=>`<button class="${view===id?'active':''}" data-view="${id}">${esc(label)}</button>`).join('');side.hidden=!authorized;const select=$('#subjectSelect');if(select)select.onchange=async e=>{const next=e.target.value;if(busy||!confirmLeave()){e.target.value=subject;return}if(!Object.hasOwn(SUBJECTS,next))return;subject=next;chap=subjectData[next].chapters;seed=emptySeeds(chap);seedReady=false;bankChapter=0;await go(view,true)}}
 side.onclick=e=>{let b=e.target.closest('[data-view]');if(b)go(b.dataset.view)};
 window.addEventListener('beforeunload',e=>{if(dirty||busy){e.preventDefault();e.returnValue=''}});
 $('#logout').onclick=async()=>{if(!busy&&confirmLeave())await A.signOut(auth)};
@@ -35,7 +36,7 @@ function login(){main.innerHTML=`<div class="login panel"><span class="badge">PR
 A.onAuthStateChanged(auth,async u=>{let n=++seq;user=u;authorized=false;dirty=false;busy=false;all=[];publicMap.clear();bankDrafts.clear();bankPublic.clear();side.hidden=true;$('#identity').textContent=u?.email||'';$('#logout').hidden=!u;selectedStudent=null;studentQuery='';if(!u)return login();main.innerHTML='<h1>Checking administrator permission…</h1>';try{await A.reload(u);await u.getIdToken(true);if(n!==seq)return;if(!u.emailVerified){main.innerHTML='<div class="panel"><h1>Verify your email</h1><p>Administrator access requires a verified email.</p><button id="verify">Send verification email</button> <button id="again">Refresh after verification</button><p id="status"></p></div>';$('#verify').onclick=()=>A.sendEmailVerification(u).then(()=>msg('Verification email sent.')).catch(e=>msg(e,true));$('#again').onclick=()=>location.reload();return}if(!(await D.getDocFromServer(doc('admins',u.uid))).exists())throw Error('This account is not an administrator. Use your designated Firebase admin account.');if(n!==seq)return;authorized=true;await go('dashboard',true)}catch(e){if(n===seq)main.innerHTML=`<div class="panel"><h1>Access unavailable</h1><p>${esc(e.message)}</p><button id="again">Retry</button></div>`;if($('#again'))$('#again').onclick=()=>location.reload()}});
 async function reloadCatalog(){let [ds,ps]=await Promise.all([get(path('contentDrafts')),get(path('publishedContent'))]);publicMap=new Map(ps.docs.map(d=>[d.id,d.data()]));let m=new Map(publicMap);ds.forEach(d=>m.set(d.id,d.data()));all=[...m].map(([id,data])=>({id,...data})).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))}
 async function reloadBanks(){let [ds,ps]=await Promise.all([get(path('bankDrafts')),get(path('questionBanks')),loadStarter()]);bankDrafts=new Map(ds.docs.map(d=>[d.id,d.data()]));bankPublic=new Map(ps.docs.map(d=>[d.id,d.data()]))}
-async function go(v,force=false){if(!authorized||busy||(!force&&!confirmLeave()))return;dirty=false;editing=null;view=v;nav();busy=true;main.innerHTML='<h2>Loading…</h2>';try{if(v==='dashboard'){await Promise.all([reloadCatalog(),reloadBanks()]);if(view===v)dashboard()}else if(v==='bank'){await reloadBanks();if(view===v)bankView()}else if(v==='students'){await students()}else if(v==='access'){await access()}else{await reloadCatalog();if(view===v)contentView()}}catch(e){main.innerHTML=`<div class="panel"><h1>Could not load this section</h1><p class="error">${esc(e.message)}</p><p>Check the v22.0 rules, your admin account and connection.</p><button id="retry">Retry</button></div>`;$('#retry').onclick=()=>go(v,true)}finally{busy=false}}
+async function go(v,force=false){if(!authorized||busy||(!force&&!confirmLeave()))return;dirty=false;editing=null;view=v;nav();busy=true;main.innerHTML='<h2>Loading…</h2>';try{if(v==='dashboard'){await Promise.all([reloadCatalog(),reloadBanks()]);if(view===v)dashboard()}else if(v==='bank'){await reloadBanks();if(view===v)bankView()}else if(v==='students'){await students()}else if(v==='access'){await access()}else if(v==='payments'){await payments()}else{await reloadCatalog();if(view===v)contentView()}}catch(e){main.innerHTML=`<div class="panel"><h1>Could not load this section</h1><p class="error">${esc(e.message)}</p><p>Check the v22.0 rules, your admin account and connection.</p><button id="retry">Retry</button></div>`;$('#retry').onclick=()=>go(v,true)}finally{busy=false}}
 function dashboard(){const count=t=>[...publicMap.values()].filter(x=>x.type===t).length;main.innerHTML=`<h1>${subjectName()} dashboard</h1><p>Live publishing workspace for Classes 9–12.</p><div class="hero"><h1>One place. Every lesson.</h1><p>Publish new learning resources without rebuilding the Android APK.</p><button data-shortcut="post">Create announcement</button> <button data-shortcut="bank">Manage questions</button></div><div class="grid">${[['Live posts',count('post')],['Video classes',count('video')],['Live test series',count('test')],['Cloud question banks',bankPublic.size]].map(([l,n])=>`<div class="panel stat"><small>${l}</small><b>${n}</b></div>`).join('')}</div><h2>Protected learning content</h2><p>One-time import of the shared v22 lesson and practice package.</p><a href="import-content.html">Open protected content importer →</a><h2>Quick publishing</h2><div class="grid">${sections.slice(1,8).map(([k,l])=>`<button class="panel" data-shortcut="${k}">${l} ›</button>`).join('')}</div><h2>Recent content</h2><div class="panel">${all.slice(0,8).map(x=>`<div class="item"><b>${esc(x.title)}</b> <span class="badge">${publicMap.has(x.id)?'Live':'Draft'}</span><p>${esc(x.type)} · ${esc(x.grade)}</p></div>`).join('')||'<p>No publications yet. Create your first one.</p>'}</div>`;main.querySelectorAll('[data-shortcut]').forEach(b=>b.onclick=()=>go(b.dataset.shortcut))}
 const gradeOpts=(g,all=true)=>(all?['all',...C.grades]:C.grades).map(x=>`<option value="${x}" ${x===g?'selected':''}>${x==='all'?'All classes':'Class '+x}</option>`).join('');
 function chapterOpts(g,i,allowAll=true){return (allowAll?`<option value="-1" ${i===-1?'selected':''}>All chapters / general</option>`:'')+(chap[g]||[]).map((x,n)=>`<option value="${n}" ${i===n?'selected':''}>${n+1}. ${esc(x.title)}</option>`).join('')}
@@ -65,49 +66,96 @@ async function students(){
     if(!profiles.has(uid)||uid===user.uid)return;
     const x=profiles.get(uid);selectedStudent=uid;
     $('#studentDetail').innerHTML=`<div class="panel"><div class="row between"><h2>Access for ${esc(x.name||x.email)}</h2><button id="closeDetail">Close</button></div><p>${esc(x.email)} · Class ${esc(x.grade)}</p><h3>Account status: ${esc(statusText(x))}</h3><div class="row">${['active','pending','blocked'].map(v=>`<button data-account="${v}" ${x.status===v?'disabled':''}>${v==='active'?'Activate':v==='pending'?'Set pending':'Block account'}</button>`).join('')}</div>
-      <h2>Individual subject permissions</h2><p>Approve each subject independently. Leave expiry blank for indefinite approval. Dates expire at the end of the selected day (India time). A blocked, pending or globally expired account cannot use any approved subject.</p>
-      <div class="grant-grid">${Object.entries(SUBJECTS).map(([key,label])=>`<section class="grant-card" data-grant="${key}"><div class="row between"><h3>${label}</h3><span class="access-pill ${SA.grantState(x,key).toLowerCase()}">${SA.grantState(x,key)}</span></div><p class="request-state" id="request-${key}">Checking requests…</p><label>Access until (optional)<input type="date" data-expiry="${key}" value="${esc(SA.dateValue(x.subjectAccess?.[key]?.expiresAt))}"></label><div class="row"><button class="primary" data-approve="${key}">Approve / update</button><button class="danger" data-lock="${key}">Lock</button><button data-dismiss="${key}" hidden>Dismiss request</button></div></section>`).join('')}</div></div>`;
+      <h2>Individual subject permissions</h2><p>Verify paid requests after checking your bank/UPI statement. Complimentary access is a separate manual option. Leave expiry blank for indefinite approval. Dates expire at the end of the selected day (India time). A blocked, pending or globally expired account cannot use any approved subject.</p>
+      <div class="grant-grid">${Object.entries(SUBJECTS).map(([key,label])=>`<section class="grant-card" data-grant="${key}"><div class="row between"><h3>${label}</h3><span class="access-pill ${SA.grantState(x,key).toLowerCase()}">${SA.grantState(x,key)}</span></div><p class="request-state" id="request-${key}">Checking requests…</p><div class="payment-detail" id="payment-${key}"></div><label>Access until (optional)<input type="date" data-expiry="${key}" value="${esc(SA.dateValue(x.subjectAccess?.[key]?.expiresAt))}"></label><div class="row"><button class="primary" data-verify="${key}" hidden>Verify payment & approve</button><button data-approve="${key}">Grant / update manually</button><button class="danger" data-lock="${key}">Lock</button><button data-dismiss="${key}" hidden>Dismiss request</button></div></section>`).join('')}</div><h2>Payment history</h2><div id="studentPayments">Loading payment history…</div></div>`;
     $('#closeDetail').onclick=()=>{if(!busy){selectedStudent=null;$('#studentDetail').innerHTML=''}};
     const detailNode=$('#studentDetail');
-    // Fetch pending requests independently. Failure never grants access.
+    // Server-side pending requests and immutable reviewed payment records.
     await Promise.all(Object.keys(SUBJECTS).map(async key=>{
-      let label='No pending request',pending=false;
-      try{const req=await D.getDocFromServer(D.doc(db,'users',uid,'subjectRequests',key));pending=req.exists()&&req.data().status==='pending';if(pending)label='Access requested by student'}catch{label='Request status unavailable (check v22 rules)'}
-      if(view==='students'&&selectedStudent===uid&&$('#request-'+key)){ $('#request-'+key).textContent=label;const b=detailNode.querySelector('[data-dismiss="'+key+'"]');if(b)b.hidden=!pending; }
+      let label='No pending request',pending=false,d=null,paid=false;
+      try{const req=await D.getDocFromServer(D.doc(db,'users',uid,'subjectRequests',key));d=req.exists()?req.data():null;pending=d?.status==='pending';paid=LP.isPayment(d);if(pending)label=paid?'Payment submitted — verify receipt':'Legacy access request — no payment submitted'}catch{label='Request status unavailable (check payment rules)'}
+      if(view==='students'&&selectedStudent===uid&&$('#request-'+key)){
+        $('#request-'+key).textContent=label;
+        const box=$('#payment-'+key);
+        if(paid)box.innerHTML=`<dl><dt>Amount</dt><dd>${esc(LP.money(d.amount))}</dd><dt>Transaction reference</dt><dd><code>${esc(d.reference)}</code></dd><dt>Recipient UPI ID</dt><dd>${esc(d.upiId)}</dd></dl><p>Compare amount, reference and recipient with your actual bank/UPI receipt.</p>`;
+        const reject=detailNode.querySelector('[data-dismiss="'+key+'"]'),verify=detailNode.querySelector('[data-verify="'+key+'"]'),manual=detailNode.querySelector('[data-approve="'+key+'"]');
+        if(reject){reject.hidden=!pending;reject.textContent=paid?'Reject payment request':'Dismiss request';}
+        if(verify)verify.hidden=!paid;
+        if(manual)manual.disabled=paid;
+      }
     }));
+    try{
+      const history=await D.getDocsFromServer(D.query(D.collection(db,'users',uid,'paymentHistory'),D.orderBy('reviewedAt','desc'),D.limit(30)));
+      if(view==='students'&&selectedStudent===uid&&$('#studentPayments'))$('#studentPayments').innerHTML=history.docs.map(d=>{const x=d.data();return `<div class="item"><b>${esc(SUBJECTS[x.subject]||x.subject)} · ${esc(LP.money(x.amount))}</b> <span class="badge">${esc(x.status)}</span><p>Reference: ${esc(x.reference)} · ${esc(x.reviewedAt?.toDate?.().toLocaleString('en-IN')||'')}</p></div>`}).join('')||'<p>No reviewed payments yet.</p>';
+    }catch(e){if(view==='students'&&selectedStudent===uid&&$('#studentPayments'))$('#studentPayments').textContent='Payment history unavailable. Check that the updated rules are published.'}
+
   }
   $('#students').onclick=async e=>{
     const b=e.target.closest('[data-detail]');if(!b||busy)return;busy=true;try{await detail(b.dataset.detail)}catch(err){msg(err,true)}finally{busy=false}
   };
   $('#studentDetail').onclick=async e=>{
-    let b=e.target.closest('[data-account],[data-approve],[data-lock],[data-dismiss]');
+    const b=e.target.closest('[data-account],[data-approve],[data-lock],[data-dismiss],[data-verify]');
     if(!b||busy||!selectedStudent||selectedStudent===user.uid)return;
-    let uid=selectedStudent,k=b.dataset.approve||b.dataset.lock||b.dataset.dismiss,status=b.dataset.account;
+    const uid=selectedStudent,k=b.dataset.approve||b.dataset.lock||b.dataset.dismiss||b.dataset.verify,status=b.dataset.account;
     try{
-      if(status){if(!confirm('Set this account to '+status+'?'))return}
-      else if(!Object.hasOwn(SUBJECTS,k))return;
-      let granting=!!b.dataset.approve, expiry=null;
-      if(granting){const date=$('[data-expiry="'+k+'"]').value;expiry=SA.expiryMillis(date);if(expiry!==null&&expiry<=Date.now())throw Error('Choose an access end date today or later.');}
-      if(!status&&!confirm(b.dataset.dismiss?'Dismiss '+SUBJECTS[k]+' request?':(granting?'Approve '+SUBJECTS[k]+' for this student?':'Lock '+SUBJECTS[k]+' for this student?')))return;
-      busy=true;const batch=D.writeBatch(db),ref=doc('users',uid);let grantUpdate=null,cleanupDeferred=false;
-      if(status)batch.update(ref,{status});
-      else if(b.dataset.dismiss)batch.delete(D.doc(db,'users',uid,'subjectRequests',k));
+      const ref=doc('users',uid);
+      if(status){if(!confirm('Set this account to '+status+'?'))return;busy=true;await D.updateDoc(ref,{status});}
       else{
-        grantUpdate={['subjectAccess.'+k]:{enabled:granting,expiresAt:granting&&expiry!==null?D.Timestamp.fromMillis(expiry):null}};
-        batch.update(ref,grantUpdate);
-        batch.delete(D.doc(db,'users',uid,'subjectRequests',k));
+        if(!Object.hasOwn(SUBJECTS,k))return;
+        const granting=!!(b.dataset.approve||b.dataset.verify),expiry=granting?SA.expiryMillis($('[data-expiry="'+k+'"]').value):null;
+        if(expiry!==null&&expiry<=Date.now())throw Error('Choose an access end date today or later.');
+        const reqRef=D.doc(db,'users',uid,'subjectRequests',k);
+        busy=true;
+        const pending=await D.getDocFromServer(reqRef),request=pending.exists()?pending.data():null,paid=LP.isPayment(request);
+        if(b.dataset.verify&&!paid)throw Error('No pending payment. Reload student details.');
+        if(b.dataset.approve&&paid)throw Error('Verify or reject the submitted payment before granting manually.');
+        const text=b.dataset.verify?'Confirm you have independently verified receipt of '+LP.money(request.amount)+' for '+SUBJECTS[k]+' with reference '+request.reference+' to '+request.upiId+'. Approve access?':b.dataset.dismiss?(paid?'Reject this payment request? This does not initiate any refund.':'Dismiss this request?'):granting?'Grant or update '+SUBJECTS[k]+' manually without recording a verified payment?':'Lock '+SUBJECTS[k]+'? Pending payments will not be deleted.';
+        if(!confirm(text))return;
+        if(b.dataset.verify||b.dataset.dismiss||b.dataset.approve){
+          const historyRef=D.doc(D.collection(db,'users',uid,'paymentHistory'));
+          await D.runTransaction(db,async tx=>{
+            const fresh=await tx.get(reqRef),x=fresh.exists()?fresh.data():null,hasPay=LP.isPayment(x);
+            if((x?.reference||'')!==(request?.reference||'')||(x?.amount||0)!==(request?.amount||0)||(!!x)!=(!!request))throw Error('Request changed. Reload and review again.');
+            if(b.dataset.verify){
+              if(!hasPay)throw Error('No pending payment.');
+              const claim=D.doc(db,'paymentReferences',x.reference),used=await tx.get(claim);
+              if(used.exists())throw Error('This transaction reference has already been verified. Do not approve it again.');
+              tx.set(claim,{uid,subject:k,amount:x.amount,verifiedAt:D.serverTimestamp()});
+            }else if(b.dataset.approve&&hasPay)throw Error('A payment was submitted. Review it before granting access.');
+            if(hasPay&&(b.dataset.verify||b.dataset.dismiss)){
+              tx.set(historyRef,{subject:k,amount:x.amount,reference:x.reference,upiId:x.upiId,status:b.dataset.verify?'verified':'rejected',requestedAt:x.requestedAt,reviewedAt:D.serverTimestamp(),reviewedBy:user.uid});
+            }
+            if(granting)tx.update(ref,{['subjectAccess.'+k]:{enabled:true,expiresAt:expiry!==null?D.Timestamp.fromMillis(expiry):null}});
+            if(fresh.exists())tx.delete(reqRef);
+          });
+        }else await D.updateDoc(ref,{['subjectAccess.'+k]:{enabled:false,expiresAt:null}});
       }
-      try{await batch.commit()}catch(error){
-        // Legacy rules allow administrator profile updates but do not yet know
-        // subjectRequests. Preapprove safely before the coordinated rollout.
-        if(!grantUpdate||error.code!=='permission-denied')throw error;
-        await D.updateDoc(ref,grantUpdate);cleanupDeferred=true;
-      }
-      // Reload from server, not local cache, so other admins' updates are reflected.
       const fresh=await D.getDocFromServer(ref);if(fresh.exists())profiles.set(uid,fresh.data());
-      rows();await detail(uid);msg(status?'Account status updated.':b.dataset.dismiss?'Request dismissed.':SUBJECTS[k]+(granting?' approved.':' locked.')+(cleanupDeferred?' Request cleanup requires the v22 rules.':''));
+      rows();await detail(uid);msg(status?'Account status updated.':b.dataset.verify?'Payment verified and '+SUBJECTS[k]+' approved.':b.dataset.dismiss?'Request resolved.':SUBJECTS[k]+(b.dataset.approve?' access updated.':' locked.'));
     }catch(e){msg(e,true)}finally{busy=false}
   };
   if(selectedStudent&&profiles.has(selectedStudent))await detail(selectedStudent);
 }
-async function access(){let s=await D.getDocFromServer(doc('settings','access'));if(view!=='access')return;main.innerHTML=`<h1>Access control</h1><div class="panel"><h2>Registration policy</h2><p>Choose whether new verified users can create active profiles. Existing active profiles remain active unless you block them, but each subject stays locked until explicitly approved in Students. Manual mode restricts creation of learning profiles, not creation of Firebase Authentication accounts.</p><select id="policy"><option value="open">Open registration</option><option value="approval">Registration with admin approval</option><option value="manual">Admin-created profiles only</option></select><button class="primary" id="save">Save policy</button><p id="status" role="status"></p></div><div class="panel"><h2>Manual account creation</h2><p>Create the Authentication account in Firebase Console, then create the users/UID profile with name, email, grade and status (active). The email must be verified. Then open Students to approve the individual subjects. Never add service account keys to this public static website.</p><a target="_blank" rel="noopener noreferrer" href="https://console.firebase.google.com/project/lumera-360/authentication/users">Open Firebase Authentication ↗</a></div>`;$('#policy').value=s.data()?.mode||'open';$('#save').onclick=async()=>{if(busy)return;busy=true;try{await D.setDoc(doc('settings','access'),{mode:$('#policy').value});msg('Registration policy saved.')}catch(e){msg(e,true)}finally{busy=false}}}
+async function access(){let s=await D.getDocFromServer(doc('settings','access'));if(view!=='access')return;main.innerHTML=`<h1>Access control</h1><div class="panel"><h2>Registration policy</h2><p>Choose whether new verified users can create active profiles. Existing active profiles remain active unless you block them, but each subject stays locked until explicitly approved in Students. Manual mode restricts creation of learning profiles, not creation of Firebase Authentication accounts.</p><select id="policy"><option value="open">Open registration</option><option value="approval">Registration with admin approval</option><option value="manual">Admin-created profiles only</option></select><button class="primary" id="save">Save policy</button><p id="status" role="status"></p></div><div class="panel"><h2>Manual account creation</h2><p>Create the Authentication account in Firebase Console, then create the users/UID profile with name, email, grade and status (active). The email must be verified. Then open Students to approve the individual subjects. Never add service account keys to this public static website.</p><a target="_blank" rel="noopener noreferrer" href="https://console.firebase.google.com/project/lumera-360-new/authentication/users">Open Firebase Authentication ↗</a></div>`;$('#policy').value=s.data()?.mode||'open';$('#save').onclick=async()=>{if(busy)return;busy=true;try{await D.setDoc(doc('settings','access'),{mode:$('#policy').value});msg('Registration policy saved.')}catch(e){msg(e,true)}finally{busy=false}}}
+
+async function payments(){
+  const snap=await D.getDocFromServer(doc('settings','payments'));
+  if(view!=='payments')return;
+  const p=LP.settings(snap.exists()?snap.data():null);
+  main.innerHTML=`<h1>Payment settings</h1><p>Subject fees in INR. Students submit a UPI transaction reference; verify the actual receipt in your bank or UPI app before approving. No automatic payment verification or unlocking.</p><div class="panel"><form id="paymentSettings"><h2>Subject pricing</h2><div class="grant-grid">${Object.entries(SUBJECTS).map(([k,v])=>`<label>${v} (₹)<input type="number" id="price-${k}" min="1" max="100000" step="1" required value="${p.prices[k]}"></label>`).join('')}</div><h2>Payment recipient</h2><label>UPI ID<input id="payUpi" maxlength="100" placeholder="yourid@bank" value="${esc(p.upiId)}"></label><label>Recipient / business name<input id="payName" maxlength="100" value="${esc(p.payee)}" placeholder="Name shown in your UPI app"></label><label>Additional payment instructions (optional)<textarea id="payInstructions" maxlength="500" rows="3">${esc(p.instructions)}</textarea></label><label class="payment-toggle"><input type="checkbox" id="payEnabled" ${p.enabled?'checked':''}> Enable UPI payment requests</label><p>With payment requests disabled, the new clients display fees but do not ask students to transfer money. Existing approved subjects remain accessible. Access does not automatically expire; you can set an end date per student.</p><button class="primary" type="submit">Save payment settings</button></form><p id="status" role="status"></p></div><div class="panel"><h2>Review payments</h2><p>Open Students → Manage student access. Verify the transaction and approve the correct subject. Reject unverified references without granting access. A verified reference cannot be reused for another subject or student.</p><button id="reviewStudents">Open students</button></div>`;
+  $('#reviewStudents').onclick=()=>go('students');
+  $('#paymentSettings').oninput=()=>dirty=true;
+  $('#paymentSettings').onsubmit=async e=>{
+    e.preventDefault();if(busy)return;
+    const prices=Object.fromEntries(Object.keys(SUBJECTS).map(k=>[k,Number($('#price-'+k).value)]));
+    const enabled=$('#payEnabled').checked,upiId=$('#payUpi').value.trim(),payee=$('#payName').value.trim(),instructions=$('#payInstructions').value.trim();
+    try{
+      if(!Object.values(prices).every(LP.validPrice))throw Error('Enter whole-rupee prices from ₹1 to ₹100,000.');
+      if(upiId&&!LP.validUpi(upiId))throw Error('Enter a valid UPI ID, for example name@bank.');
+      if(enabled&&(!LP.validUpi(upiId)||!payee))throw Error('Enter your verified receiving UPI ID and recipient name first.');
+      if(enabled&&!confirm('Enable payment requests to '+upiId+' ('+payee+')? Confirm that this is your own verified receiving account.'))return;
+      busy=true;await D.setDoc(doc('settings','payments'),{enabled,prices,upiId,payee,instructions});
+      dirty=false;msg('Payment settings saved.');
+    }catch(e){msg(e,true)}finally{busy=false}
+  };
+}

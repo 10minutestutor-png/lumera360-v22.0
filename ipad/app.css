@@ -356,3 +356,19 @@ body.private-lesson-open{overflow:hidden}
 @media(max-width:480px){.access-subject{grid-template-columns:44px 1fr}.access-subject button{grid-column:1/-1;width:100%}}
 @media(min-width:768px) and (pointer:coarse){.access-subject button{min-height:48px}.subject-switch button{min-height:44px}.class-options button{min-height:70px}}
 html[data-theme=dark] .access-subject{background:#13263b;border-color:#2e4156;color:#edf7ff}
+
+.subject-price{display:inline-block;color:var(--accent,#087d88);font-weight:750;font-size:14px;margin-top:6px}
+.payment-heading h2{margin:12px 0 6px}
+.payment-summary{padding:18px;border:1px solid var(--line,#dce5ed);border-radius:16px;background:var(--surface,#fff);margin:18px 0;text-align:left}
+.payment-summary>span{display:block;font-size:13px;opacity:.8}
+.payment-summary>strong{display:block;font-size:32px;line-height:1.3;margin:4px 0 12px}
+.pay-vpa{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pay-vpa code{overflow-wrap:anywhere;flex:1}
+.pay-link{display:block;text-align:center;background:#087d88;color:#fff;padding:12px;border-radius:10px;text-decoration:none;font-weight:700;margin:12px 0}
+.payment-form{display:grid;gap:12px;text-align:left}
+.payment-form input:not([type=checkbox]){width:100%}
+.payment-form .pay-check{display:flex;align-items:flex-start;gap:8px;font-size:14px}
+.pay-check input{width:auto;flex:none;margin-top:4px}
+.payment-form p,.payment-summary p{font-size:14px}
+.pay-instructions{white-space:pre-wrap;overflow-wrap:anywhere}
+html[data-theme=dark] .payment-summary{background:#13263b;color:#edf7ff}

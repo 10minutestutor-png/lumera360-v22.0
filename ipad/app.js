@@ -1,6 +1,7 @@
 /* Lumera 360 student app. Views are plain template strings; Firebase paths and the
    window.Android bridge are shared with the mobile apps, so change those with care. */
 const VERSION = '22.0';
+const UI_VERSION = '22.1';
 const $ = s => document.querySelector(s), main = $('#main'), nav = $('#nav'), drawer = $('#drawer'), overlay = $('#overlay');
 const grades = ['9', '10', '11', '12'];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -118,29 +119,61 @@ function applyProfile(next){
   if((allowed||subjectLoading)&&oldGrade!==grade){clearSubject();return subjectHub('Your class has changed. Choose your subject again.');}
   if(!admin&&profile.status!=='pending'&&!accountOpen()){return blocked('Your account access has ended')}
   if((allowed||subjectLoading)&&!subjectAllowed(subject)){clearSubject();subjectHub('Your '+subjectLabel()+' access is locked or has expired.');}
-  else if(!allowed&&!subjectLoading&&accountReady)subjectHub();
+  else if(!allowed&&!subjectLoading&&accountReady){if(!paymentSession||paymentSession.uid!==user?.uid||subjectAllowed(paymentSession.k))subjectHub();}
+}
+let paymentSession=null;
+const LP=window.LumeraPayment;
+async function paymentSettings(){
+  const snap=await D.getDocFromServer(D.doc(db,'settings','payments'));
+  return LP.settings(snap.exists()?snap.data():null);
 }
 async function requestSubject(k){
-  if(!accountReady||!user||!online||!Object.hasOwn(INDEX,k)||subjectAllowed(k))return;
-  const uid=user.uid,seq=accessSeq;try{
-    const ref=D.doc(db,'users',uid,'subjectRequests',k),existing=await D.getDocFromServer(ref);
-    if(seq!==accessSeq||uid!==user?.uid)return;
-    if(existing.exists())return subjectHub('Your '+SA.subjects[k]+' request is already pending.');
-    await D.setDoc(ref,{status:'pending',requestedAt:D.serverTimestamp()});
-    if(seq===accessSeq)subjectHub('Request sent for '+SA.subjects[k]+'. Your administrator can now approve it.');
-  }catch(e){if(seq===accessSeq)subjectHub('Could not send request. Check your internet connection or ask your administrator to install v22 rules.')}
+  if(!accountReady||!user||!online||!Object.hasOwn(INDEX,k)||subjectAllowed(k)||paymentSession)return;
+  const uid=user.uid,seq=accessSeq,session={uid,seq,k};paymentSession=session;
+  const valid=()=>paymentSession===session&&seq===accessSeq&&uid===user?.uid&&online&&!subjectAllowed(k);
+  const b=main.querySelector('[data-request-subject="'+k+'"]');if(b)b.disabled=true;
+  try{
+    const ref=D.doc(db,'users',uid,'subjectRequests',k);
+    const [existing,settings]=await Promise.all([D.getDocFromServer(ref),paymentSettings()]);
+    if(!valid())return;
+    if(existing.exists()&&LP.isPayment(existing.data()))return subjectHub('Payment request already submitted. Your administrator will verify it.');
+    if(!settings.enabled){
+      return subjectHub('Payments are not set up yet. The starting fee is '+LP.money(settings.prices[k])+'; contact your administrator before making any payment.');
+    }
+    const amount=settings.prices[k],label=SA.subjects[k];
+    main.innerHTML=gatePage(`<div class="payment-heading"><button class="quiet" id="payBack">← Subjects</button><h2>${esc(label)} access</h2><p>One-time subject fee. Access is unlocked only after the administrator verifies your payment.</p></div>
+      <section class="payment-summary"><span>Subject fee</span><strong>${esc(LP.money(amount))}</strong><p>Pay to <b>${esc(settings.payee)}</b></p><div class="pay-vpa"><code id="upiValue">${esc(settings.upiId)}</code><button type="button" id="copyUpi">Copy UPI ID</button></div>
+      <p>Open your UPI app or copy the UPI ID and pay the exact amount. Verify the displayed recipient before paying.</p><a class="pay-link" href="${esc(LP.upiLink(settings,k))}">Open UPI app</a>${settings.instructions?'<p class="pay-instructions">'+esc(settings.instructions)+'</p>':''}</section>
+      <form id="payForm" class="payment-form"><label>UPI transaction reference / UTR<input id="payRef" autocomplete="off" spellcheck="false" maxlength="40" required placeholder="Enter your transaction reference"></label><p>Enter the reference from your successful payment receipt. Never enter your UPI PIN, OTP, or bank password.</p><label class="pay-check"><input type="checkbox" id="payConfirm" required> I have paid the amount shown to the recipient above.</label><button class="primary wide" type="submit" id="submitPayment">Submit payment request</button></form><p id="payMessage" role="status" class="msg"></p>`);
+    $('#payBack').onclick=()=>subjectHub();
+    $('#copyUpi').onclick=async()=>{try{await navigator.clipboard.writeText(settings.upiId);if(valid())$('#payMessage').textContent='UPI ID copied.'}catch{if(valid())$('#payMessage').textContent='Select and copy the UPI ID manually.'}};
+    $('#payForm').onsubmit=async e=>{
+      e.preventDefault();if(!valid())return;
+      const reference=LP.normalizeReference($('#payRef').value);
+      if(!LP.validReference(reference)){ $('#payMessage').textContent='Enter a valid transaction reference (6–40 letters or digits).';return}
+      const submit=$('#submitPayment');submit.disabled=true;
+      try{
+        const latest=await paymentSettings();if(!valid())return;
+        if(!latest.enabled||latest.prices[k]!==amount||latest.upiId!==settings.upiId)return subjectHub('Payment settings changed. If you already paid, contact your administrator before paying again.');
+        await D.setDoc(ref,{status:'pending',requestedAt:D.serverTimestamp(),amount,reference,upiId:settings.upiId});
+        if(valid())subjectHub('Payment reference submitted for '+label+'. Your administrator must confirm the payment before access is granted.');
+      }catch(e){if(valid()){submit.disabled=false;$('#payMessage').textContent='Could not submit payment details. Refresh access or contact your administrator. Do not pay again.'}}
+    };
+  }catch(e){if(valid())subjectHub('Could not open payment request. Refresh access and try again.');}
+  finally{if(b?.isConnected)b.disabled=false;}
 }
 function subjectHub(notice=''){
+  paymentSession=null;
   if(!accountReady||!user)return;
   if(allowed||subjectLoading)clearSubject();
   const pending=profile.status==='pending'&&!admin;
-  main.innerHTML=gatePage(`<h2>Choose your subject</h2><p>Hi, ${esc(name().split(' ')[0])}. Your teacher approves each subject separately.</p>${pending?'<p class="msg">Your account is awaiting approval. You can request subject access below.</p>':''}<div class="access-subject-grid">${SUBJECTS.map(([k,label])=>{const ok=subjectAllowed(k);const state=ok?'Approved':SA.grantState(profile,k)==='Expired'?'Expired':'Locked';return `<section class="access-subject"><div class="access-subject-icon">${k==='chemistry'?'⚗':k==='mathematics'?'∑':'⚛'}</div><div><h3>${label}</h3><p>Classes 9–12 · ${state}</p></div><button class="${ok?'primary':'quiet'}" ${ok?'data-enter-subject':'data-request-subject'}="${k}">${ok?'Open subject':'Request access'}</button></section>`}).join('')}</div><p id="hubNotice" class="msg" role="status">${esc(notice)}</p><div class="stack"><button id="reloadAccess">Refresh access</button><button class="quiet" id="hubLogout">Sign out</button></div>`);
+  main.innerHTML=gatePage(`<h2>Choose your subject</h2><p>Hi, ${esc(name().split(' ')[0])}. Your teacher approves each subject separately.</p>${pending?'<p class="msg">Your account is awaiting approval. You can request subject access below.</p>':''}<div class="access-subject-grid">${SUBJECTS.map(([k,label])=>{const ok=subjectAllowed(k);const state=ok?'Approved':SA.grantState(profile,k)==='Expired'?'Expired':'Locked';return `<section class="access-subject"><div class="access-subject-icon">${k==='chemistry'?'⚗':k==='mathematics'?'∑':'⚛'}</div><div><h3>${label}</h3><p>Classes 9–12 · ${state}</p>${ok?'':`<b class="subject-price" data-price="${k}">₹199</b>`}</div><button class="${ok?'primary':'quiet'}" ${ok?'data-enter-subject':'data-request-subject'}="${k}">${ok?'Open subject':'Request & pay'}</button></section>`}).join('')}</div><p id="hubNotice" class="msg" role="status">${esc(notice)}</p><div class="stack"><button id="reloadAccess">Refresh access</button><button class="quiet" id="hubLogout">Sign out</button></div>`);
   $('#reloadAccess').onclick=()=>refreshProfile();$('#hubLogout').onclick=logout;
   main.querySelectorAll('[data-enter-subject]').forEach(b=>b.onclick=()=>switchSubject(b.dataset.enterSubject,true));
   main.querySelectorAll('[data-request-subject]').forEach(b=>b.onclick=()=>requestSubject(b.dataset.requestSubject));
-  // Pending requests are shown only after a server read.
   const seq=accessSeq,uid=user.uid;
-  for(const b of main.querySelectorAll('[data-request-subject]'))D.getDocFromServer(D.doc(db,'users',uid,'subjectRequests',b.dataset.requestSubject)).then(x=>{if(seq===accessSeq&&b.isConnected&&x.exists()){b.textContent='Request pending';b.disabled=true;}}).catch(()=>{});
+  paymentSettings().then(s=>{if(seq!==accessSeq||uid!==user?.uid)return;for(const el of main.querySelectorAll('[data-price]'))el.textContent=LP.money(s.prices[el.dataset.price]);}).catch(()=>{});
+  for(const b of main.querySelectorAll('[data-request-subject]'))D.getDocFromServer(D.doc(db,'users',uid,'subjectRequests',b.dataset.requestSubject)).then(x=>{if(seq===accessSeq&&b.isConnected&&x.exists()){if(LP.isPayment(x.data())){b.textContent='Payment pending';b.disabled=true;}else b.textContent='Add payment details';}}).catch(()=>{});
 }
 async function switchSubject(next,confirmed=false){
   if(!accountReady||!online||!Object.hasOwn(INDEX,next)||subjectLoading)return;
@@ -372,6 +405,7 @@ async function saveProfile(data) {
 
 /* ---------- Signed-out screens ---------- */
 function lock(){
+  paymentSession=null;
   accountReady=false;checking=false;clearSubject();setSubject('chemistry');tab='home';mathAttempts=[];mathLearning=[];physicsAttempts=[];physicsLearning=[];attempts=[];learning=[];
   clearInterval(expiryWatcher);clearInterval(serverWatcher);unsub.forEach(f=>f());unsub=[];
   photoRevision++;profilePhoto='';photoRequest=null;photoBusy=false;
@@ -810,12 +844,12 @@ function profileView() {
 }
 function settings() {
   main.innerHTML = `<h1>Settings</h1><section><h2>Language</h2><p class="hint">Menus and buttons change. Lessons and questions stay in English.</p>${langToggle()}</section><section><h2>Appearance</h2><p class="hint">Applies to the app and to lessons.</p><div class="themes" role="group" aria-label="Appearance">${[['light', 'Light'], ['dark', 'Dark'], ['system', 'Match device']].map(([t, l]) => `<button type="button" data-theme-choice="${t}" aria-pressed="${theme === t}"><span class="swatch ${t}" aria-hidden="true"><i></i><i></i><i></i></span>${l}</button>`).join('')}</div></section>
-  <section><h2>Account</h2><div class="list">${row('data-go="profile"', `<span class="lead">${icon('profile')}</span>`, 'Profile', esc(user.email))}${row('data-go="about"', `<span class="lead">${icon('info')}</span>`, 'About Lumera 360', 'Version ' + VERSION)}</div><button class="quiet danger" id="logout">${icon('logout')}Sign out</button></section>`;
+  <section><h2>Account</h2><div class="list">${row('data-go="profile"', `<span class="lead">${icon('profile')}</span>`, 'Profile', esc(user.email))}${row('data-go="about"', `<span class="lead">${icon('info')}</span>`, 'About Lumera 360', 'Version ' + UI_VERSION)}</div><button class="quiet danger" id="logout">${icon('logout')}Sign out</button></section>`;
   main.querySelectorAll('[data-theme-choice]').forEach(b => b.onclick = () => { theme = b.dataset.themeChoice; localStorage.theme = theme; setTheme(); settings(); main.querySelector(`[data-theme-choice="${theme}"]`).focus() });
   $('#logout').onclick = () => showDialog('Sign out?', 'Chemistry account progress is synced where available. Mathematics and Physics progress stay on this device.', 'Sign out', logout);
 }
 function adminView(){return go('subjects',true)}
-function about() { main.innerHTML = `<h1>About Lumera 360</h1><section class="panel"><p>Interactive Chemistry lessons, and Mathematics and Physics revision lessons, practice and year-wise question papers for Classes 9 to 12. Mathematics and Physics learning and test history are stored on this device.</p><p>Practice scores are for self-study. They aren’t official exam results.</p><p class="hint">Version ${VERSION}</p></section>` }
+function about() { main.innerHTML = `<h1>About Lumera 360</h1><section class="panel"><p>Interactive Chemistry lessons, and Mathematics and Physics revision lessons, practice and year-wise question papers for Classes 9 to 12. Mathematics and Physics learning and test history are stored on this device.</p><p>Practice scores are for self-study. They aren’t official exam results.</p><p class="hint">Version ${UI_VERSION}</p></section>` }
 
 /* ---------- Previous Year Questions ---------- */
 const pyqEntries = () => PYQ.collect(isPhysics()?window.PHYSICS_PYQ:isMath()?window.MATH_PYQ:window.LUMERA_PYQ,catalog);

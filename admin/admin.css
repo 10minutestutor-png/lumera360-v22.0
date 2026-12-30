@@ -8,3 +8,5 @@
 .access-pill.locked,.access-pill.expired{color:var(--danger)}
 .subject-statuses{gap:6px;margin:7px 0}.request-state{font-size:13px;min-height:20px}
 @media(max-width:850px){aside .subject-select{flex-shrink:0;margin:0;padding:0;font-size:11px}aside .subject-select select{margin:2px 0;padding:4px 7px;min-height:30px} .grant-grid{grid-template-columns:1fr}}
+
+.payment-detail dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 10px;font-size:13px;margin:10px 0}.payment-detail dt{color:var(--muted)}.payment-detail dd{margin:0;overflow-wrap:anywhere}.payment-detail p{font-size:12px}.payment-toggle{display:flex!important;align-items:center;gap:8px}.payment-toggle input{width:auto!important}
