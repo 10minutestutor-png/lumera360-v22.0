@@ -1,7 +1,7 @@
 /* Lumera 360 student app. Views are plain template strings; Firebase paths and the
    window.Android bridge are shared with the mobile apps, so change those with care. */
-const VERSION = '22.0';
-const UI_VERSION = '22.2';
+const VERSION = '22.3';
+const UI_VERSION = '22.3';
 const $ = s => document.querySelector(s), main = $('#main'), nav = $('#nav'), drawer = $('#drawer'), overlay = $('#overlay');
 const grades = ['9', '10', '11', '12'];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -60,7 +60,7 @@ let pyqYear = '', pyqKind = '', pyqChapter = '';
 let PYQ = null, mathAttempts = [], mathLearning = [], physicsAttempts = [], physicsLearning = [];
 let subjectSeq=0,subjectLoading=false,accountReady=false,contentUnsub=[],expiryWatcher=null,serverWatcher=null,checking=false,privateLabs='',labLoaded=false,privateLecture=null;
 const imageCache=new Map();
-const subjectAllowed=(k,p=profile)=>!!user?.emailVerified&&!!p&&(admin||SA.hasSubject(p,k));
+const subjectAllowed=(k,p=profile)=>!!user?.emailVerified&&!!p&&(admin||SA.hasSubject(p,k,grade));
 const accountOpen=(p=profile)=>!!user?.emailVerified&&!!p&&(admin||SA.accountActive(p));
 const contentAllowed=()=>allowed&&online&&subjectAllowed(subject);
 function setSubject(next) {
@@ -88,8 +88,8 @@ function clearSubject(){
 }
 const contentPath=c=>subject==='chemistry'?c:'subjects/'+subject+'/'+c;
 async function resource(k,id,valid){
-  if(!online||!subjectAllowed(k))throw Error('Subject access is locked.');
-  const ref=i=>D.doc(db,'subjects',k,'resources',id+'-'+i);
+  if(!online||!subjectAllowed(k))throw Error('Class and subject access is locked.');
+  const ref=i=>D.doc(db,'subjects',k,'classes',grade,'resources',id+'-'+i);
   const first=await D.getDocFromServer(ref(0));
   if(!valid())throw Error('Access changed.');
   const d=first.data();if(!first.exists()||d?.release!==VERSION||d.index!==0||!Number.isInteger(d.parts)||d.parts<1||d.parts>100||typeof d.payload!=='string')throw Error('Content has not been uploaded yet. Ask your administrator.');
@@ -115,8 +115,7 @@ async function refreshProfile(){
   }catch(e){if(seq===accessSeq){clearSubject();subjectHub('Could not verify access with the server. Try again.');}}finally{checking=false}
 }
 function applyProfile(next){
-  const oldGrade=grade;profile=next;grade=grades.includes(profile.grade)?profile.grade:'9';
-  if((allowed||subjectLoading)&&oldGrade!==grade){clearSubject();return subjectHub('Your class has changed. Choose your subject again.');}
+  profile=next;
   if(!admin&&profile.status!=='pending'&&!accountOpen()){return blocked('Your account access has ended')}
   if((allowed||subjectLoading)&&!subjectAllowed(subject)){clearSubject();subjectHub('Your '+subjectLabel()+' access is locked or has expired.');}
   else if(!allowed&&!subjectLoading&&accountReady){if(!paymentSession||paymentSession.uid!==user?.uid||subjectAllowed(paymentSession.k))subjectHub();}
@@ -129,23 +128,24 @@ async function paymentSettings(){
 }
 async function requestSubject(k){
   if(!accountReady||!user||!online||!Object.hasOwn(INDEX,k)||subjectAllowed(k)||paymentSession)return;
-  const uid=user.uid,seq=accessSeq,session={uid,seq,k};paymentSession=session;
-  const valid=()=>paymentSession===session&&seq===accessSeq&&uid===user?.uid&&online&&!subjectAllowed(k);
+  const uid=user.uid,seq=accessSeq,g=grade,session={uid,seq,k,g};paymentSession=session;
+  const valid=()=>paymentSession===session&&seq===accessSeq&&uid===user?.uid&&online&&grade===g&&!subjectAllowed(k);
   const b=main.querySelector('[data-request-subject="'+k+'"]');if(b)b.disabled=true;
   try{
-    const ref=D.doc(db,'users',uid,'subjectRequests',k);
+    const ref=D.doc(db,'users',uid,'classRequests',SA.key(g,k));
     const [existing,settings]=await Promise.all([D.getDocFromServer(ref),paymentSettings()]);
     if(!valid())return;
+    const legacy=await D.getDocFromServer(D.doc(db,'users',uid,'subjectRequests',k));if(!valid())return;if(legacy.exists()&&LP.isPayment(legacy.data()))return subjectHub('An earlier payment for this subject is awaiting review. Contact your administrator to assign it to a class; do not pay again.');
     if(existing.exists()&&LP.isPayment(existing.data()))return subjectHub('Payment request already submitted. Your administrator will verify it.');
     if(!settings.enabled){
       return subjectHub('Payments are not set up yet. The starting fee is '+LP.money(settings.prices[k])+'; contact your administrator before making any payment.');
     }
-    const amount=settings.prices[k],label=SA.subjects[k];
-    main.innerHTML=gatePage(`<div class="payment-heading"><button class="quiet" id="payBack">← Subjects</button><h2>${esc(label)} access</h2><p>One-time subject fee. Access is unlocked only after the administrator verifies your payment.</p></div>
-      <section class="payment-summary"><span>Subject fee</span><strong>${esc(LP.money(amount))}</strong><p>Pay to <b>${esc(settings.payee)}</b></p><div class="pay-vpa"><code id="upiValue">${esc(settings.upiId)}</code><button type="button" id="copyUpi">Copy UPI ID</button></div>
-      <div class="subject-qr"><canvas id="subjectQr" role="img" aria-label="UPI payment QR code"></canvas><p id="qrHint">Scan with a UPI app on another device. Check the amount and recipient before paying.</p></div><p>On the same device, open your UPI app or copy the UPI ID and pay the exact amount.</p><a class="pay-link" href="${esc(LP.upiLink(settings,k))}">Open UPI app</a>${settings.instructions?'<p class="pay-instructions">'+esc(settings.instructions)+'</p>':''}</section>
+    const amount=settings.prices[k],label='Class '+g+' '+SA.subjects[k];
+    main.innerHTML=gatePage(`<div class="payment-heading"><button class="quiet" id="payBack">← Subjects</button><h2>${esc(label)} access</h2><p>One-time fee for this class and subject only. Access is unlocked only after the administrator verifies your payment.</p></div>
+      <section class="payment-summary"><span>Class + subject fee</span><strong>${esc(LP.money(amount))}</strong><p>Pay to <b>${esc(settings.payee)}</b></p><div class="pay-vpa"><code id="upiValue">${esc(settings.upiId)}</code><button type="button" id="copyUpi">Copy UPI ID</button></div>
+      <div class="subject-qr"><canvas id="subjectQr" role="img" aria-label="UPI payment QR code"></canvas><p id="qrHint">Scan with a UPI app on another device. Check the amount and recipient before paying.</p></div><p>On the same device, open your UPI app or copy the UPI ID and pay the exact amount.</p><a class="pay-link" href="${esc(LP.upiLink(settings,k,g))}">Open UPI app</a>${settings.instructions?'<p class="pay-instructions">'+esc(settings.instructions)+'</p>':''}</section>
       <form id="payForm" class="payment-form"><label>UPI transaction reference / UTR<input id="payRef" autocomplete="off" spellcheck="false" maxlength="40" required placeholder="Enter your transaction reference"></label><p>Enter the reference from your successful payment receipt. Never enter your UPI PIN, OTP, or bank password.</p><label class="pay-check"><input type="checkbox" id="payConfirm" required> I have paid the amount shown to the recipient above.</label><button class="primary wide" type="submit" id="submitPayment">Submit payment request</button></form><p id="payMessage" role="status" class="msg"></p>`);
-    try{window.LumeraQR.draw($('#subjectQr'),LP.upiLink(settings,k));}
+    try{window.LumeraQR.draw($('#subjectQr'),LP.upiLink(settings,k,g));}
     catch{$('#subjectQr').hidden=true;$('#qrHint').textContent='QR unavailable. Use the UPI app link or copy the UPI ID.';}
     $('#payBack').onclick=()=>subjectHub();
     $('#copyUpi').onclick=async()=>{try{await navigator.clipboard.writeText(settings.upiId);if(valid())$('#payMessage').textContent='UPI ID copied.'}catch{if(valid())$('#payMessage').textContent='Select and copy the UPI ID manually.'}};
@@ -157,7 +157,7 @@ async function requestSubject(k){
       try{
         const latest=await paymentSettings();if(!valid())return;
         if(!latest.enabled||latest.prices[k]!==amount||latest.upiId!==settings.upiId)return subjectHub('Payment settings changed. If you already paid, contact your administrator before paying again.');
-        await D.setDoc(ref,{status:'pending',requestedAt:D.serverTimestamp(),amount,reference,upiId:settings.upiId});
+        await D.setDoc(ref,{grade:g,subject:k,status:'pending',requestedAt:D.serverTimestamp(),amount,reference,upiId:settings.upiId});
         if(valid())subjectHub('Payment reference submitted for '+label+'. Your administrator must confirm the payment before access is granted.');
       }catch(e){if(valid()){submit.disabled=false;$('#payMessage').textContent='Could not submit payment details. Refresh access or contact your administrator. Do not pay again.'}}
     };
@@ -169,32 +169,33 @@ function subjectHub(notice=''){
   if(!accountReady||!user)return;
   if(allowed||subjectLoading)clearSubject();
   const pending=profile.status==='pending'&&!admin;
-  main.innerHTML=gatePage(`<h2>Choose your subject</h2><p>Hi, ${esc(name().split(' ')[0])}. Your teacher approves each subject separately.</p>${pending?'<p class="msg">Your account is awaiting approval. You can request subject access below.</p>':''}<div class="access-subject-grid">${SUBJECTS.map(([k,label])=>{const ok=subjectAllowed(k);const state=ok?'Approved':SA.grantState(profile,k)==='Expired'?'Expired':'Locked';return `<section class="access-subject"><div class="access-subject-icon">${k==='chemistry'?'⚗':k==='mathematics'?'∑':'⚛'}</div><div><h3>${label}</h3><p>Classes 9–12 · ${state}</p>${ok?'':`<b class="subject-price" data-price="${k}">₹199</b>`}</div><button class="${ok?'primary':'quiet'}" ${ok?'data-enter-subject':'data-request-subject'}="${k}">${ok?'Open subject':'Request & pay'}</button></section>`}).join('')}</div><p id="hubNotice" class="msg" role="status">${esc(notice)}</p><div class="stack"><button id="reloadAccess">Refresh access</button><button class="quiet" id="hubLogout">Sign out</button></div>`);
+  main.innerHTML=gatePage(`<h2>Choose class &amp; subject</h2><p>Hi, ${esc(name().split(' ')[0])}. Each class and subject requires its own approval.</p><div class="chips class-access-tabs" role="group" aria-label="Choose class">${grades.map(g=>`<button type="button" data-hub-class="${g}" aria-pressed="${g===grade}">Class ${g}${SUBJECTS.some(([k])=>admin||SA.hasSubject(profile,k,g))?'':' 🔒'}</button>`).join('')}</div><h3>Class ${grade}</h3>${pending?'<p class="msg">Your account is awaiting approval. You can request subject access below.</p>':''}<div class="access-subject-grid">${SUBJECTS.map(([k,label])=>{const ok=subjectAllowed(k);const state=ok?'Approved':SA.grantState(profile,k,grade)==='Expired'?'Expired':'Locked';return `<section class="access-subject"><div class="access-subject-icon">${k==='chemistry'?'⚗':k==='mathematics'?'∑':'⚛'}</div><div><h3>${label}</h3><p>Class ${grade} · ${state}</p>${ok?'':`<b class="subject-price" data-price="${k}">₹199</b>`}</div><button class="${ok?'primary':'quiet'}" ${ok?'data-enter-subject':'data-request-subject'}="${k}">${ok?'Open subject':'Request & pay'}</button></section>`}).join('')}</div><p id="hubNotice" class="msg" role="status">${esc(notice)}</p><div class="stack"><button id="reloadAccess">Refresh access</button><button class="quiet" id="hubLogout">Sign out</button></div>`);
+  main.querySelectorAll('[data-hub-class]').forEach(b=>b.onclick=()=>{grade=b.dataset.hubClass;subjectHub()});
   $('#reloadAccess').onclick=()=>refreshProfile();$('#hubLogout').onclick=logout;
   main.querySelectorAll('[data-enter-subject]').forEach(b=>b.onclick=()=>switchSubject(b.dataset.enterSubject,true));
   main.querySelectorAll('[data-request-subject]').forEach(b=>b.onclick=()=>requestSubject(b.dataset.requestSubject));
-  const seq=accessSeq,uid=user.uid;
-  paymentSettings().then(s=>{if(seq!==accessSeq||uid!==user?.uid)return;for(const el of main.querySelectorAll('[data-price]'))el.textContent=LP.money(s.prices[el.dataset.price]);}).catch(()=>{});
-  for(const b of main.querySelectorAll('[data-request-subject]'))D.getDocFromServer(D.doc(db,'users',uid,'subjectRequests',b.dataset.requestSubject)).then(x=>{if(seq===accessSeq&&b.isConnected&&x.exists()){if(LP.isPayment(x.data())){b.textContent='Payment pending';b.disabled=true;}else b.textContent='Add payment details';}}).catch(()=>{});
+  const seq=accessSeq,uid=user.uid,g=grade;
+  paymentSettings().then(s=>{if(seq!==accessSeq||uid!==user?.uid||grade!==g)return;for(const el of main.querySelectorAll('[data-price]'))el.textContent=LP.money(s.prices[el.dataset.price]);}).catch(()=>{});
+  for(const b of main.querySelectorAll('[data-request-subject]'))D.getDocFromServer(D.doc(db,'users',uid,'classRequests',SA.key(g,b.dataset.requestSubject))).then(x=>{if(seq===accessSeq&&b.isConnected&&x.exists()){if(LP.isPayment(x.data())){b.textContent='Payment pending';b.disabled=true;}else b.textContent='Add payment details';}}).catch(()=>{});
 }
 async function switchSubject(next,confirmed=false){
   if(!accountReady||!online||!Object.hasOwn(INDEX,next)||subjectLoading)return;
   if(quiz&&!quiz.finished&&!confirmed)return confirmLeave(()=>switchSubject(next,true));
   if(!subjectAllowed(next)){clearSubject();return subjectHub(SA.subjects[next]+' is locked. Request approval below.')}
   clearSubject();setSubject(next);subjectLoading=true;const seq=accessSeq,ss=subjectSeq,uid=user.uid;
-  const valid=()=>seq===accessSeq&&ss===subjectSeq&&uid===user?.uid&&online&&subjectAllowed(next);
+  const g=grade;const valid=()=>seq===accessSeq&&ss===subjectSeq&&uid===user?.uid&&online&&grade===g&&subjectAllowed(next);
   main.innerHTML=loading('Opening '+SA.subjects[next]+' securely…');
   try{
     const snap=await D.getDocFromServer(D.doc(db,'users',uid));
     if(!valid())return;
     if(!snap.exists()||!subjectAllowed(next,snap.data())){clearSubject();if(snap.exists())profile=snap.data();return subjectHub('Subject access has changed.')}
-    profile=snap.data();grade=grades.includes(profile.grade)?profile.grade:'9';
+    profile=snap.data();
     const payload=await resource(next,'core',valid);if(!valid())return;
     installCode(payload.code);
     if(next==='chemistry'){privateLabs=payload.labs;if(!labLoaded){installCode(privateLabs);labLoaded=true;}}
     CHAPTERS=next==='chemistry'?window.CHAPTERS:next==='mathematics'?window.MATH_CHAPTERS:window.PHYSICS_CHAPTERS;
     QUESTIONS=next==='chemistry'?window.QUESTIONS:next==='mathematics'?window.MATH_QUESTIONS:window.PHYSICS_QUESTIONS;
-    if(!CHAPTERS||!QUESTIONS||!grades.every(g=>Array.isArray(CHAPTERS[g])))throw Error('The subject package is incomplete.');
+    if(!CHAPTERS||!QUESTIONS||!grades.every(g=>Array.isArray(CHAPTERS[g]))||!CHAPTERS[grade].length)throw Error('The subject package is incomplete.');
     PYQ=window.makeLumeraPYQ(CHAPTERS);subjectLoading=false;allowed=true;tab='home';
     try{localStorage.setItem(key('subject'),subject)}catch{}
     chrome(true);syncRoute();render();subscribeContent(seq,ss);loadPhoto(seq,uid);
@@ -381,28 +382,17 @@ window.appBack = () => {
 
 /* Class switcher: writes the same three fields the profile form does. */
 function openClassPicker() {
-  if (!allowed) return;
-  const d = $('#classDialog');
-  if ($('#subjectOptions')) {
-    $('#subjectOptions').innerHTML=subjectChips();
-    $('#subjectOptions').onclick=e=>{const b=e.target.closest('[data-subject]');if(b)switchSubject(b.dataset.subject)};
-  }
-  $('#classOptions').innerHTML = grades.map(g => `<button data-pick="${g}" aria-pressed="${g === grade}"><b>${g}</b><small>${CHAPTERS[g].length} chapters</small></button>`).join('');
-  $('#classError').textContent = '';
-  $('#classOptions').onclick = async e => {
-    const b = e.target.closest('[data-pick]'); if (!b) return; const g = b.dataset.pick;
-    if (g === grade) return d.close();
-    $('#classOptions').querySelectorAll('button').forEach(x => x.disabled = true);
-    try { await saveProfile({ name: name(), mobile: profile.mobile || '', grade: g }); d.close(); go(['quiz', 'chapter', 'mathLesson', 'detail'].includes(tab) ? 'home' : tab); toast('Switched to Class ' + g) }
-    catch (err) { $('#classError').textContent = 'Couldn’t switch class. Check your connection and try again.'; $('#classOptions').querySelectorAll('button').forEach(x => x.disabled = false) }
-  };
+  if(!contentAllowed())return;
+  const d=$('#classDialog');
+  if($('#subjectOptions')){$('#subjectOptions').innerHTML=subjectChips();$('#subjectOptions').onclick=e=>{const b=e.target.closest('[data-subject]');if(b)switchSubject(b.dataset.subject);else if(e.target.closest('[data-go="subjects"]'))go('subjects');};}
+  $('#classOptions').innerHTML=grades.map(g=>`<button data-pick="${g}" aria-pressed="${g===grade}"><b>${g}</b><small>${admin||SA.hasSubject(profile,subject,g)?'Approved':'🔒 Locked'}</small></button>`).join('');
+  $('#classError').textContent='';
+  $('#classOptions').onclick=e=>{const b=e.target.closest('[data-pick]');if(!b)return;const g=b.dataset.pick;if(g===grade)return d.close();const select=()=>{d.close();clearSubject();grade=g;subjectHub()};if(quiz&&!quiz.finished){d.close();confirmLeave(select)}else select()};
   d.showModal();
 }
-$('#classBtn').onclick = openClassPicker; $('#classClose').onclick = () => $('#classDialog').close();
-async function saveProfile(data) {
-  await D.updateDoc(D.doc(db, 'users', user.uid), data);
-  profile = { ...profile, ...data }; if (grade !== data.grade) { selectedChapter = -1; mediaItem = null; libraryFilter = ''; libraryBranch = ''; pyqYear = ''; pyqKind = ''; pyqChapter = '' }
-  grade = data.grade; if(tab==='mathLesson' && selectedChapter<0)tab='home'; if(contentAllowed())chrome(true);
+$('#classBtn').onclick=openClassPicker;$('#classClose').onclick=()=>$('#classDialog').close();
+async function saveProfile(data){
+  await D.updateDoc(D.doc(db,'users',user.uid),data);profile={...profile,...data};if(contentAllowed())chrome(true);
 }
 
 /* ---------- Signed-out screens ---------- */
@@ -824,7 +814,7 @@ function parentSummary() {
   return [`${name()}: Class ${grade} ${subjectLabel()} on Lumera 360`, `Studied on ${week} of the last 7 days`, `Chapters finished: ${done.length} of ${CHAPTERS[grade].length}`, a.length ? `Practice: ${plural(a.length, 'test')}, ${v}% correct` : 'Practice: not started yet', d && daysTo(d) >= 0 ? `Days to exam: ${daysTo(d)}` : ''].filter(Boolean).join('\n');
 }
 function planView() {
-  const end = profile.subjectAccess?.[subject]?.expiresAt?.toMillis?.();
+  const end = profile.classSubjectAccess?.[SA.key(grade,subject)]?.expiresAt?.toMillis?.();
   main.innerHTML = `<h1>Your access</h1><section class="panel access"><h2>${subjectLabel()} access is active</h2>${end ? `<p>Until ${new Date(end-1).toLocaleDateString('en-IN', { timeZone:'Asia/Kolkata',day: 'numeric', month: 'long', year: 'numeric' })}</p>` : ''}</section><section class="get"><h2>What you get</h2>${benefits()}</section>${contactButton('')}`;
 }
 
@@ -833,7 +823,7 @@ function profileView() {
   main.innerHTML = `<h1>Profile</h1><div class="profile"><section class="id-card"><div id="profileAvatar">${avatar()}</div><h2>${esc(name())}</h2><p>${esc(user.email)}</p><p>${admin ? 'Administrator · ' : ''}Class ${grade}</p>
   <div class="actions"><button type="button" id="addPhoto">${profilePhoto ? 'Change photo' : 'Add photo'}</button><button type="button" class="quiet" id="removePhoto" ${profilePhoto ? '' : 'hidden'}>Remove</button></div><input id="photoFile" type="file" accept="image/*" hidden><p id="photoStatus" role="status" class="hint"></p></section>
   <form id="editProfile"><h2>Your details</h2><label>Full name<input id="pname" required maxlength="80" autocomplete="name" value="${esc(name())}"></label>
-  <fieldset class="class-radio"><legend>Class</legend>${grades.map(g => `<label><input type="radio" name="pgrade" value="${g}" ${grade === g ? 'checked' : ''}><span>${g}</span></label>`).join('')}</fieldset>
+  <fieldset class="class-radio"><legend>Registered class (does not grant access)</legend>${grades.map(g => `<label><input type="radio" name="pgrade" value="${g}" ${profile.grade === g ? 'checked' : ''}><span>${g}</span></label>`).join('')}</fieldset>
   <label>Mobile number <small>(optional)</small><input id="pmobile" type="tel" maxlength="16" autocomplete="tel" value="${esc(profile.mobile || '')}"></label><button class="primary" id="saveProfile">Save changes</button><p id="error" class="msg" role="alert"></p></form></div>
   <div class="list">${row('data-go="settings"', `<span class="lead">${icon('settings')}</span>`, 'Settings', '')}</div>`;
   bindPhoto();
@@ -907,8 +897,8 @@ function openPYQ(id, kind) {
 function subscribeContent(seq,ss){
  const valid=()=>seq===accessSeq&&ss===subjectSeq&&contentAllowed();
  const refresh=()=>{if(!valid()||privateLecture)return;if(tab==='search'&&$('#results')){$('#results').innerHTML=searchResults();return}if(['home','videos','tests','chapter','detail','materials','pyq'].includes(tab))render()};
- contentUnsub.push(D.onSnapshot(D.collection(db,contentPath('publishedContent')),{includeMetadataChanges:true},s=>{if(!valid()||s.metadata.fromCache)return;catalog=s.docs.map(d=>({...d.data(),id:d.id})).filter(x=>C.item(x,CHAPTERS)).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));catalogReady=true;catalogError='';if(mediaItem)mediaItem=catalog.find(x=>x.id===mediaItem.id)||null;refresh()},()=>{if(!valid())return;catalog=[];catalogError='Couldn’t load updates. Check your connection.';catalogReady=false;mediaItem=null;refresh()}));
- contentUnsub.push(D.onSnapshot(D.collection(db,contentPath('questionBanks')),{includeMetadataChanges:true},s=>{if(!valid()||s.metadata.fromCache)return;banks=new Map(s.docs.map(d=>[d.id,d.data()]));bankReady=true;bankError='';if(!isRevision()&&practiseNext!==null){const c=practiseNext;practiseNext=null;if(tab==='chapter'&&String(selectedChapter)===c)return startTest(c)}if(['tests','chapter'].includes(tab))render()},()=>{if(!valid())return;banks.clear();bankReady=false;bankError='Couldn’t load the questions. Check your connection.';if(['tests','chapter'].includes(tab))render()}));
+ contentUnsub.push(D.onSnapshot(D.query(D.collection(db,contentPath('publishedContent')),D.where('grade','in',[grade,'all'])),{includeMetadataChanges:true},s=>{if(!valid()||s.metadata.fromCache)return;catalog=s.docs.map(d=>({...d.data(),id:d.id})).filter(x=>C.item(x,CHAPTERS)).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));catalogReady=true;catalogError='';if(mediaItem)mediaItem=catalog.find(x=>x.id===mediaItem.id)||null;refresh()},()=>{if(!valid())return;catalog=[];catalogError='Couldn’t load updates. Check your connection.';catalogReady=false;mediaItem=null;refresh()}));
+ contentUnsub.push(D.onSnapshot(D.query(D.collection(db,contentPath('questionBanks')),D.where('grade','==',grade)),{includeMetadataChanges:true},s=>{if(!valid()||s.metadata.fromCache)return;banks=new Map(s.docs.map(d=>[d.id,d.data()]));bankReady=true;bankError='';if(!isRevision()&&practiseNext!==null){const c=practiseNext;practiseNext=null;if(tab==='chapter'&&String(selectedChapter)===c)return startTest(c)}if(['tests','chapter'].includes(tab))render()},()=>{if(!valid())return;banks.clear();bankReady=false;bankError='Couldn’t load the questions. Check your connection.';if(['tests','chapter'].includes(tab))render()}));
 }
 function poolFor(g,i){let id=g+'_'+i;if(banks.has(id)){let b=banks.get(id);return C.bank(b,CHAPTERS)&&b.enabled?b.questions:[]}return QUESTIONS[g]?.[i]||[]}
 const visible = (...types) => catalog.filter(x => types.includes(x.type) && (x.grade === 'all' || x.grade === grade) && !PYQ.liveRecord(x));

@@ -1,6 +1,6 @@
 // v22: only the public login/install shell can be cached. Never cache Firebase or lessons.
-const CACHE='lumera-desktop-shell-v22-2';
-const SHELL=['index.html','app.css?v=22.2','app.js?v=22.2','config.js','payments.js?v=22.2','qr-encoder.js?v=22.2','catalog.js','pyq.js?v=22.0','i18n.js?v=22.0','subject-index.js?v=22.0','subject-access.js?v=22.0','logo.png','icon-192.png','icon-512.png','apple-touch-icon.png','manifest.webmanifest','pwa.js?v=22.0'];
+const CACHE='lumera-desktop-shell-v22-3';
+const SHELL=['index.html','app.css?v=22.3','app.js?v=22.3','config.js','payments.js?v=22.3','qr-encoder.js?v=22.3','catalog.js','pyq.js?v=22.3','i18n.js?v=22.3','subject-index.js?v=22.3','subject-access.js?v=22.3','logo.png','icon-192.png','icon-512.png','apple-touch-icon.png','manifest.webmanifest','pwa.js?v=22.3'];
 const scope=new URL(self.registration.scope),root=new URL('index.html',scope),paths=new Set(SHELL.map(p=>new URL(p,scope).pathname));
 self.addEventListener('install',e=>e.waitUntil((async()=>{const c=await caches.open(CACHE);await c.addAll(SHELL);await self.skipWaiting()})()));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('lumera-desktop-shell-')&&k!==CACHE)await caches.delete(k);await self.clients.claim()})()));

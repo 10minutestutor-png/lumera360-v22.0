@@ -374,3 +374,5 @@ html[data-theme=dark] .access-subject{background:#13263b;border-color:#2e4156;co
 html[data-theme=dark] .payment-summary{background:#13263b;color:#edf7ff}
 
 .subject-qr{display:grid;justify-items:center;text-align:center;margin:16px 0 8px}.subject-qr canvas{display:block;width:min(100%,280px);height:auto;background:#fff;image-rendering:pixelated;border-radius:6px}.subject-qr canvas[hidden]{display:none}.subject-qr p{margin:8px 0 0}
+
+.class-access-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0 18px}.class-access-tabs button{white-space:normal;min-height:44px}.class-access-tabs button[aria-pressed=true]{background:var(--accent,#087e89);color:white}
